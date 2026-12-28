@@ -2,6 +2,11 @@ import Foundation
 
 @MainActor
 final class AgentStore: ObservableObject {
+    /// Used by both the window and the menu bar.
+    static let shared = AgentStore()
+
+    enum Viewer { case window, menuBar }
+
     @Published var items: [LaunchItem] = []
     @Published var invalidItems: [InvalidPlist] = []
     @Published var pendingOperations: [String: PendingOperation] = [:]
@@ -14,6 +19,9 @@ final class AgentStore: ObservableObject {
     private var statusGeneration: UInt64 = 0
     private var statusPollingTask: Task<Void, Never>?
     private var isStatusRefreshing = false
+    private var activeViewers: Set<Viewer> = []
+    /// Exit codes left behind by stopping a job here, so they don't count as failures.
+    private var expectedExitCodes: [String: Int] = [:]
 
     init(plistService: PlistService = PlistService(),
          launchctlService: LaunchctlService = LaunchctlService(),
@@ -40,13 +48,29 @@ final class AgentStore: ObservableObject {
         directoryWatcher = nil
     }
 
-    /// Idempotent: no-op if already polling. First start runs an immediate light status refresh, then every 4s.
+    /// Checks status every 4 seconds while someone is looking, otherwise every 30 seconds.
+    func setViewer(_ viewer: Viewer, active: Bool) {
+        let wasWatched = !activeViewers.isEmpty
+        if active { activeViewers.insert(viewer) } else { activeViewers.remove(viewer) }
+        guard wasWatched != !activeViewers.isEmpty || statusPollingTask == nil else { return }
+        stopStatusPolling()
+        startStatusPolling()
+    }
+
+    var pollingInterval: Duration { activeViewers.isEmpty ? .seconds(30) : .seconds(4) }
+
+    func hasFailed(_ item: LaunchItem) -> Bool {
+        item.lastRunFailed && expectedExitCodes[item.id] != item.lastExitCode
+    }
+
+    /// Idempotent: no-op if already polling. Refreshes right away, then at `pollingInterval`.
     func startStatusPolling() {
         guard statusPollingTask == nil else { return }
         statusPollingTask = Task { [weak self] in
             await self?.refreshRuntimeStatus()
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let interval = self?.pollingInterval else { break }
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled else { break }
                 await self?.refreshRuntimeStatus()
             }
@@ -104,6 +128,7 @@ final class AgentStore: ObservableObject {
             return copy
         }
         invalidItems = invalid
+        forgetExpectedExits(for: items)
     }
 
     func bootstrap(_ item: LaunchItem, onError: @escaping (String) -> Void = { _ in }) {
@@ -149,6 +174,9 @@ final class AgentStore: ObservableObject {
                 try self.launchctlService.stop(item.label, scope: item.scope)
             }
             await self.waitUntilStopped(item)
+            if let stopped = self.items.first(where: { $0.id == item.id }), stopped.pid == nil {
+                self.expectedExitCodes[item.id] = stopped.lastExitCode
+            }
         }
     }
 
@@ -363,9 +391,15 @@ final class AgentStore: ObservableObject {
             }
             return copy
         }
+        forgetExpectedExits(for: updated)
         if updated != items {
             items = updated
         }
+    }
+
+    /// Once a job runs again, its next exit code is news.
+    private func forgetExpectedExits(for items: [LaunchItem]) {
+        for item in items where item.pid != nil { expectedExitCodes[item.id] = nil }
     }
 
     private func fetchDisabledLabels() -> (gui: Set<String>, system: Set<String>) {

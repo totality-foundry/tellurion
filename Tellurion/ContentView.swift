@@ -9,7 +9,7 @@ import AppKit
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var store = AgentStore()
+    @ObservedObject var store: AgentStore
     @ObservedObject private var groups = JobGroupStore.shared
     @StateObject private var serviceStore = ServiceStore()
     @Environment(\.scenePhase) private var scenePhase
@@ -42,6 +42,10 @@ struct ContentView: View {
             prompt: "搜索 Label 或路径"
         ))
         .onAppear { syncScanning() }
+        .onDisappear {
+            store.setViewer(.window, active: false)
+            serviceStore.stopPolling()
+        }
         .onChange(of: scenePhase) { _, phase in
             syncScanning(active: phase == .active)
         }
@@ -137,7 +141,6 @@ struct ContentView: View {
 
     private func syncScanning(active: Bool = true) {
         store.refresh()
-        store.startWatching()
         syncAgentStatusPolling(active: active)
 
         if active {
@@ -147,13 +150,9 @@ struct ContentView: View {
         }
     }
 
-    /// Agents list visible + app active → light status polling; otherwise stop.
+    /// Agents list visible + app active → frequent status polling; otherwise occasional.
     private func syncAgentStatusPolling(active: Bool) {
-        if isAgentsView, active {
-            store.startStatusPolling()
-        } else {
-            store.stopStatusPolling()
-        }
+        store.setViewer(.window, active: isAgentsView && active)
     }
 }
 

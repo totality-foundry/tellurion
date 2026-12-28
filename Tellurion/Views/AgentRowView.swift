@@ -21,35 +21,11 @@ struct AgentRowView: View {
         pending != nil
     }
 
-    var statusColor: Color {
-        if pending != nil { return .yellow }
-        if item.isDisabledByOverride && item.pid == nil { return .orange }
-        if item.pid != nil { return .green }
-        if let code = item.lastExitCode {
-            if code == 0  { return .blue.opacity(0.7) }
-            if code > 0   { return .yellow }
-        }
-        return Color(nsColor: .tertiaryLabelColor)
-    }
-
-    private var statusTooltip: String {
-        if item.isDisabledByOverride {
-            return item.pid.map { "Running (PID \($0)), doesn't start at login" } ?? "Doesn't start at login"
-        }
-        if let pid = item.pid { return String(localized: "运行中 (PID \(pid))") }
-        if let code = item.lastExitCode {
-            if code == 0  { return String(localized: "上次执行：正常退出 (0)") }
-            if code < 0   { return String(localized: "已停止 (信号 \(-code))") }
-            return String(localized: "上次执行：退出码 \(code)")
-        }
-        return String(localized: item.isLoaded ? "已加载，等待触发" : "未加载")
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(statusColor)
+                    .fill(item.statusColor(isBusy: pending != nil))
                     .frame(width: 8, height: 8)
                     .opacity(isRowLocked ? (pulseOpacity ? 1.0 : 0.35) : 1.0)
                     .animation(
@@ -60,13 +36,13 @@ struct AgentRowView: View {
                     .onChange(of: isRowLocked) { _, locked in
                         pulseOpacity = locked
                     }
-                    .help(Text(statusTooltip))
+                    .help(Text(item.statusText))
                 Text(item.label)
                     .font(.system(.body, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
-                primaryActionButton
+                JobActionButton(item: item, store: store) { errorMessage = $0 }
                 Button { showingEdit = true } label: {
                     Image(systemName: "pencil")
                 }
@@ -175,36 +151,6 @@ struct AgentRowView: View {
             )) {
                 Text(verbatim: group.name)
             }
-        }
-    }
-
-    @ViewBuilder
-    private var primaryActionButton: some View {
-        if let pending {
-            Button {} label: {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(pending.localizedLabel)
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(true)
-        } else if item.pid != nil {
-            Button("停止") {
-                store.stop(item) { errorMessage = $0 }
-            }
-            .buttonStyle(.borderedProminent).controlSize(.small)
-        } else if item.isLoaded {
-            Button("启动") {
-                store.start(item) { errorMessage = $0 }
-            }
-            .buttonStyle(.bordered).controlSize(.small)
-        } else {
-            Button("载入") {
-                store.bootstrap(item) { errorMessage = $0 }
-            }
-            .buttonStyle(.bordered).controlSize(.small)
         }
     }
 

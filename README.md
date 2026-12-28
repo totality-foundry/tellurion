@@ -8,6 +8,9 @@ launchd.
 - **Groups:** collect related jobs, filter to just those, and load or unload them together. Turn off
   "Start at login" for sets you only want on demand. Groups are saved in the app's settings, not in
   the job files.
+- **Menu bar:** see a group's status and start or stop its jobs without opening the window. The icon
+  changes when a job in your startup group fails, or in any group if you haven't chosen one. Closing
+  the window leaves Tellurion in the menu bar.
 - **Schedules:** calendar, interval and watched-path triggers, edited as a form or as raw XML.
 - **Logs:** view and clear a job's stdout/stderr files, or query the system log.
 - **Services:** see what is listening on local TCP ports, including published Docker ports, stop it,
