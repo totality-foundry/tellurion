@@ -1,4 +1,4 @@
-// Copy this file to DeveloperSettings.xcconfig (same folder as SharedSigning.xcconfig).
-// Team ID: Xcode → Settings → Accounts → select your Apple ID → pick the team → “Team ID”.
-// Or: https://developer.apple.com/account → Membership details.
+// Optional. Copy to DeveloperSettings.xcconfig to sign with your own Apple team.
+// Team ID: https://developer.apple.com/account → Membership details.
 DEVELOPMENT_TEAM = YOUR_TEAM_ID_HERE
+CODE_SIGN_IDENTITY = Apple Development

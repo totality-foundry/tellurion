@@ -1,7 +1,6 @@
 build/
 DerivedData/
 DeveloperSettings.xcconfig
-default.profraw
 
 # Xcode user state
 *.xcodeproj/xcuserdata/

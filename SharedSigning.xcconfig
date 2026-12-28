@@ -1,3 +1,5 @@
-// Project-wide signing. Optional local overrides (not committed): DeveloperSettings.xcconfig
+// Project-wide signing. Signs to run locally by default, so no Apple account is needed.
+// Optional local overrides (not committed): DeveloperSettings.xcconfig
 #include "Version.xcconfig"
+CODE_SIGN_IDENTITY = -
 #include? "DeveloperSettings.xcconfig"

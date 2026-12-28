@@ -1,0 +1,343 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct AgentListView: View {
+    @ObservedObject var store: AgentStore
+    @ObservedObject var groups: JobGroupStore
+    /// When set, only this group's jobs are listed.
+    var group: JobGroup?
+    var searchText: String
+    @Binding var newAgentScope: LaunchItem.Scope
+    @Binding var showingNewAgent: Bool
+    @Binding var showingNewFromXml: Bool
+    @Binding var errorMessage: String?
+
+    @State private var listFilter: AgentListFilter = .all
+    @State private var showingGroupEditor = false
+    @State private var collapsedGroups: Set<LaunchItem.Scope> = []
+    @State private var importRequest: ImportPlistRequest?
+    @State private var bootstrapAfterImport: LaunchItem?
+
+    private struct ImportPlistRequest: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
+    private var filteredItems: [LaunchItem] {
+        let items = group?.jobs(in: store.items) ?? applyScopeFilter(to: store.items)
+        guard !searchText.isEmpty else { return items }
+        return items.filter {
+            $0.label.localizedCaseInsensitiveContains(searchText) ||
+            $0.program.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    private var filteredInvalidItems: [InvalidPlist] {
+        // A file that can't be parsed has no label, so it can't belong to a group.
+        guard group == nil else { return [] }
+        var invalid = store.invalidItems
+        if case .scope(let scope) = listFilter {
+            invalid = invalid.filter { $0.scope == scope }
+        }
+        guard !searchText.isEmpty else { return invalid }
+        return invalid.filter {
+            $0.url.lastPathComponent.localizedCaseInsensitiveContains(searchText)
+        }
+    }
+
+    private var groupedScopes: [LaunchItem.Scope] {
+        LaunchItem.Scope.allCases.filter { scope in
+            filteredItems.contains { $0.scope == scope } ||
+            filteredInvalidItems.contains { $0.scope == scope }
+        }
+    }
+
+    private var hasVisibleContent: Bool {
+        !filteredItems.isEmpty || !filteredInvalidItems.isEmpty || !missingMembers.isEmpty
+    }
+
+    private var missingMembers: [JobRef] {
+        guard let group, searchText.isEmpty else { return [] }
+        return group.missingMembers(in: store.items)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if let group {
+                    GroupHeaderView(group: group, store: store, errorMessage: $errorMessage) {
+                        showingGroupEditor = true
+                    }
+                } else {
+                    filterBar
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+
+            Group {
+                if !hasVisibleContent {
+                    ContentUnavailableView(
+                        emptyTitle,
+                        systemImage: "tray",
+                        description: Text(emptyDescription)
+                    )
+                } else {
+                    groupedListContent
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .navigationTitle(group.map { Text(verbatim: $0.name) } ?? Text("Launch Agents"))
+        .sheet(isPresented: $showingGroupEditor) {
+            GroupEditorSheet(group: group, store: store, groups: groups)
+        }
+        .toolbar {
+            if group == nil {
+                createToolbarItems
+            }
+            ToolbarItem {
+                Button { store.refresh() } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+        .sheet(item: $importRequest) { request in
+            ImportPlistSheet(
+                sourceURL: request.url,
+                store: store,
+                errorMessage: $errorMessage,
+                onImported: { item in bootstrapAfterImport = item }
+            )
+        }
+        .confirmationDialog(
+            "是否立即载入？",
+            isPresented: Binding(
+                get: { bootstrapAfterImport != nil },
+                set: { if !$0 { bootstrapAfterImport = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("载入") {
+                if let item = bootstrapAfterImport {
+                    store.bootstrap(item) { errorMessage = $0 }
+                }
+                bootstrapAfterImport = nil
+            }
+            Button("稍后", role: .cancel) {
+                bootstrapAfterImport = nil
+            }
+        } message: {
+            if let item = bootstrapAfterImport {
+                Text(item.label)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var createToolbarItems: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Menu {
+                ForEach(LaunchItem.Scope.allCases, id: \.self) { scope in
+                    Button {
+                        newAgentScope = scope
+                        showingNewAgent = true
+                    } label: {
+                        Label(scope.newAgentMenuTitle, systemImage: scope.systemImage)
+                    }
+                }
+                Divider()
+                Button {
+                    newAgentScope = .userAgent
+                    showingNewFromXml = true
+                } label: {
+                    Label("从 XML 粘贴…", systemImage: "doc.on.clipboard")
+                }
+            } label: {
+                Label("新建", systemImage: "plus")
+            }
+        }
+        ToolbarItem {
+            Button { pickAndImportPlist() } label: {
+                Label("导入", systemImage: "square.and.arrow.down")
+            }
+        }
+    }
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                filterChip(.all)
+                ForEach(LaunchItem.Scope.allCases, id: \.self) { scope in
+                    filterChip(.scope(scope), icon: scope.systemImage)
+                }
+            }
+        }
+    }
+
+    private var groupedListContent: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(groupedScopes, id: \.self) { scope in
+                    agentGroupSection(scope: scope)
+                }
+                if let group {
+                    ForEach(missingMembers, id: \.self) { ref in
+                        missingRow(ref, in: group)
+                    }
+                }
+            }
+            .padding()
+        }
+    }
+
+    private func filterChip(_ filter: AgentListFilter, icon: String? = nil) -> some View {
+        Button {
+            listFilter = filter
+        } label: {
+            HStack(spacing: 4) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.caption2)
+                }
+                Text(filter.chipTitle)
+            }
+            .font(.caption)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(listFilter == filter ? Color.accentColor.opacity(0.25) : Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(listFilter == filter ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func agentRow(for item: LaunchItem) -> some View {
+        AgentRowView(
+            item: item,
+            store: store,
+            groups: groups,
+            errorMessage: $errorMessage
+        )
+    }
+
+    private func missingRow(_ ref: JobRef, in group: JobGroup) -> some View {
+        HStack {
+            Image(systemName: "questionmark.circle")
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: ref.label)
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("Job file not found")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Remove from Group") {
+                groups.setMember(ref, of: group.id, included: false)
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func applyScopeFilter(to items: [LaunchItem]) -> [LaunchItem] {
+        switch listFilter {
+        case .all:
+            return items
+        case .scope(let scope):
+            return items.filter { $0.scope == scope }
+        }
+    }
+
+    private func pickAndImportPlist() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.propertyList]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importRequest = ImportPlistRequest(url: url)
+    }
+
+    private var emptyTitle: LocalizedStringKey {
+        guard searchText.isEmpty else { return "没有匹配结果" }
+        return group == nil ? "没有 Agent" : "No jobs in this group"
+    }
+
+    private var emptyDescription: LocalizedStringKey {
+        guard searchText.isEmpty else { return "尝试其他搜索词" }
+        return group == nil ? "暂无 LaunchAgent / LaunchDaemon" : "Choose Edit… to add some."
+    }
+
+    private func items(for scope: LaunchItem.Scope) -> [LaunchItem] {
+        filteredItems.filter { $0.scope == scope }
+    }
+
+    private func invalidItems(for scope: LaunchItem.Scope) -> [InvalidPlist] {
+        filteredInvalidItems.filter { $0.scope == scope }
+    }
+
+    private func agentGroupSection(scope: LaunchItem.Scope) -> some View {
+        let items = items(for: scope)
+        let invalid = invalidItems(for: scope)
+        let count = items.count + invalid.count
+        let isCollapsed = collapsedGroups.contains(scope)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    if isCollapsed {
+                        collapsedGroups.remove(scope)
+                    } else {
+                        collapsedGroups.insert(scope)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: scope.systemImage)
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(scope.sectionTitle)
+                            .font(.headline)
+                        Text(scope.sectionSubtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("\(count)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
+                    Spacer()
+                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        .foregroundStyle(.secondary)
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isCollapsed ? "展开 \(scope.sectionTitle)" : "收起 \(scope.sectionTitle)")
+
+            if !isCollapsed {
+                ForEach(items) { item in
+                    agentRow(for: item)
+                }
+                ForEach(invalid) { item in
+                    InvalidPlistRowView(item: item, store: store, errorMessage: $errorMessage)
+                }
+            }
+        }
+    }
+}
