@@ -25,10 +25,13 @@ extension JobGroup {
 struct MenuBarLabel: View {
     @ObservedObject var store: AgentStore
     @ObservedObject var groups: JobGroupStore
+    @ObservedObject var docker: DockerStore
 
     private var failures: Int {
         let refs = groups.monitoredGroups.reduce(into: Set<JobRef>()) { $0.formUnion($1.members) }
+        let members = groups.monitoredGroups.reduce(into: Set<DockerMember>()) { $0.formUnion($1.docker) }
         return store.items.filter { refs.contains($0.ref) && store.hasFailed($0) }.count
+            + members.filter(docker.hasFailed).count
     }
 
     var body: some View {
@@ -83,6 +86,7 @@ struct TellurionMenuIcon: View {
 struct MenuBarView: View {
     @ObservedObject var store: AgentStore
     @ObservedObject var groups: JobGroupStore
+    @ObservedObject var docker: DockerStore
     @Environment(\.openWindow) private var openWindow
 
     @State private var chosenGroupID: UUID?
@@ -146,9 +150,9 @@ struct MenuBarView: View {
 
     @ViewBuilder
     private func groupSection(_ group: JobGroup) -> some View {
-        let jobs = group.jobs(in: store.items)
+        let actions = GroupActions(group: group, store: store, docker: docker)
+        let jobs = actions.jobs
         let names = JobGroup.shortNames(for: jobs.map(\.label))
-        let isBusy = jobs.contains { store.pendingOperations[$0.id] != nil }
 
         HStack {
             if groups.groups.count > 1 {
@@ -162,7 +166,7 @@ struct MenuBarView: View {
                     .font(.headline)
             }
             Spacer()
-            Text(verbatim: group.statusSummary(in: store.items))
+            Text(verbatim: actions.statusSummary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -172,15 +176,19 @@ struct MenuBarView: View {
                 ForEach(jobs) { job in
                     jobRow(job, name: names[job.label] ?? job.label)
                 }
+                ForEach(group.docker) { member in
+                    DockerSummaryRow(member: member, docker: docker, errorMessage: $errorMessage)
+                        .frame(height: 32)
+                }
             }
         }
-        .frame(height: min(CGFloat(jobs.count) * 40, 360))
+        .frame(height: min(CGFloat(jobs.count + group.docker.count) * 40, 360))
 
         HStack {
-            Button("Load All") { store.load(jobs) { errorMessage = $0 } }
-                .disabled(isBusy || jobs.allSatisfy(\.isLoaded))
-            Button("Unload All") { store.unload(jobs) { errorMessage = $0 } }
-                .disabled(isBusy || !jobs.contains(where: \.isLoaded))
+            Button("Load All") { actions.load(errorMessage: $errorMessage) }
+                .disabled(!actions.canLoad)
+            Button("Unload All") { actions.unload(errorMessage: $errorMessage) }
+                .disabled(!actions.canUnload)
         }
         .controlSize(.small)
     }

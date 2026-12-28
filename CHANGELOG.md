@@ -8,6 +8,7 @@ First version of Tellurion, forked from
 ### Added
 - Job groups: show only the jobs you choose, load or unload them together with one password prompt,
   and pick a group to show when the app opens.
+- Compose projects and Docker containers in job groups.
 - Menu bar panel with group status and controls, an icon that shows failures, and an option to open
   Tellurion at login.
 - "Start at login" switch for each job and group.

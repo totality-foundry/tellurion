@@ -12,6 +12,8 @@ final class AgentStore: ObservableObject {
     @Published var pendingOperations: [String: PendingOperation] = [:]
 
     let groups: JobGroupStore
+    /// Runs alongside each status check, at the same pace.
+    var onStatusPoll: (() -> Void)?
     private let plistService: PlistService
     private let launchctlService: LaunchctlService
     private let privilegeService: PrivilegeService
@@ -67,11 +69,13 @@ final class AgentStore: ObservableObject {
     func startStatusPolling() {
         guard statusPollingTask == nil else { return }
         statusPollingTask = Task { [weak self] in
+            self?.onStatusPoll?()
             await self?.refreshRuntimeStatus()
             while !Task.isCancelled {
                 guard let interval = self?.pollingInterval else { break }
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled else { break }
+                self?.onStatusPoll?()
                 await self?.refreshRuntimeStatus()
             }
         }
@@ -183,12 +187,13 @@ final class AgentStore: ObservableObject {
     // MARK: - Several jobs at once
 
     /// Loads every job in `jobs` that isn't loaded. Disabled jobs load but stay off at login.
-    func load(_ jobs: [LaunchItem], onError: @escaping (String) -> Void = { _ in }) {
-        perform(.load, on: jobs.filter { !$0.isLoaded }, .loading, failure: "Couldn't load", onError: onError)
+    /// `then` runs once any password prompt has been accepted, and not at all if it's cancelled.
+    func load(_ jobs: [LaunchItem], onError: @escaping (String) -> Void = { _ in }, then: @escaping () -> Void = {}) {
+        perform(.load, on: jobs.filter { !$0.isLoaded }, .loading, failure: "Couldn't load", onError: onError, then: then)
     }
 
-    func unload(_ jobs: [LaunchItem], onError: @escaping (String) -> Void = { _ in }) {
-        perform(.unload, on: jobs.filter(\.isLoaded), .unloading, failure: "Couldn't unload", onError: onError)
+    func unload(_ jobs: [LaunchItem], onError: @escaping (String) -> Void = { _ in }, then: @escaping () -> Void = {}) {
+        perform(.unload, on: jobs.filter(\.isLoaded), .unloading, failure: "Couldn't unload", onError: onError, then: then)
     }
 
     /// Changes what happens at the next login; running jobs are left alone.
@@ -205,10 +210,14 @@ final class AgentStore: ObservableObject {
         on jobs: [LaunchItem],
         _ operation: PendingOperation,
         failure: String,
-        onError: @escaping (String) -> Void
+        onError: @escaping (String) -> Void,
+        then: @escaping () -> Void = {}
     ) {
         let jobs = jobs.filter { pendingOperations[$0.id] == nil }
-        guard !jobs.isEmpty else { return }
+        guard !jobs.isEmpty else {
+            then()
+            return
+        }
         bumpStatusGeneration()
         for job in jobs { pendingOperations[job.id] = operation }
 
@@ -218,11 +227,13 @@ final class AgentStore: ObservableObject {
             await Task.yield()
             var errors: [String] = []
             // System jobs first: cancelling the password prompt then cancels the whole action.
-            for batch in [jobs.filter(\.scope.requiresPrivilege), jobs.filter { !$0.scope.requiresPrivilege }]
-            where !batch.isEmpty {
+            for privileged in [true, false] {
+                if !privileged { then() }
+                let batch = jobs.filter { $0.scope.requiresPrivilege == privileged }
+                guard !batch.isEmpty else { continue }
                 do {
                     let service = launchctlService
-                    let failures = batch[0].scope.requiresPrivilege
+                    let failures = privileged
                         ? try service.perform(action, items: batch)
                         : try await Task.detached { try service.perform(action, items: batch) }.value
                     errors += failures.sorted { $0.key < $1.key }.map { "\(batch[$0.key].label): \($0.value)" }

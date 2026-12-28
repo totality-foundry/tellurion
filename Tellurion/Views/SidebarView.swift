@@ -4,6 +4,7 @@ struct SidebarView: View {
     @Binding var selection: SidebarSelection?
     @ObservedObject var store: AgentStore
     @ObservedObject var groups: JobGroupStore
+    @ObservedObject var docker: DockerStore
 
     @State private var editor: GroupEditorRequest?
     @State private var groupToDelete: JobGroup?
@@ -22,7 +23,7 @@ struct SidebarView: View {
                             selection: $selection,
                             tag: .group(group.id),
                             title: Text(verbatim: group.name),
-                            subtitle: Text(verbatim: group.statusSummary(in: store.items)),
+                            subtitle: Text(verbatim: GroupActions(group: group, store: store, docker: docker).statusSummary),
                             icon: "square.stack.3d.up",
                             badge: 0
                         )
@@ -76,7 +77,7 @@ struct SidebarView: View {
         }
         .navigationSplitViewColumnWidth(min: 230, ideal: 240)
         .sheet(item: $editor) { request in
-            GroupEditorSheet(group: request.group, store: store, groups: groups) { saved in
+            GroupEditorSheet(group: request.group, store: store, groups: groups, docker: docker) { saved in
                 selection = .group(saved.id)
             }
         }
@@ -94,7 +95,7 @@ struct SidebarView: View {
                 groups.delete(group.id)
             }
         } message: { _ in
-            Text("Its jobs aren't changed or unloaded.")
+            Text("Its jobs and containers aren't changed or stopped.")
         }
     }
 }

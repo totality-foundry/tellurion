@@ -12,6 +12,7 @@ struct TellurionApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @ObservedObject private var store = AgentStore.shared
     @ObservedObject private var groups = JobGroupStore.shared
+    @ObservedObject private var docker = DockerStore.shared
 
     var body: some Scene {
         Window("Tellurion", id: Self.mainWindowID) {
@@ -32,9 +33,9 @@ struct TellurionApp: App {
         }
 
         MenuBarExtra {
-            MenuBarView(store: store, groups: groups)
+            MenuBarView(store: store, groups: groups, docker: docker)
         } label: {
-            MenuBarLabel(store: store, groups: groups)
+            MenuBarLabel(store: store, groups: groups, docker: docker)
         }
         .menuBarExtraStyle(.window)
     }
@@ -46,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         AgentStore.shared.refresh()
         AgentStore.shared.startWatching()
+        AgentStore.shared.onStatusPoll = { Task { await DockerStore.shared.refresh() } }
         AgentStore.shared.startStatusPolling()
 
         NotificationCenter.default.addObserver(

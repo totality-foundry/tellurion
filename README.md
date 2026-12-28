@@ -8,6 +8,9 @@ launchd.
 - **Groups:** collect related jobs, filter to just those, and load or unload them together. Turn off
   "Start at login" for sets you only want on demand. Groups are saved in the app's settings, not in
   the job files.
+- **Docker in groups:** add Compose projects or single containers next to launchd jobs. Load runs
+  `docker compose up -d`; Unload runs `docker compose stop` and never removes anything. Whether
+  containers start at login is up to their own `restart` setting.
 - **Menu bar:** see a group's status and start or stop its jobs without opening the window. The icon
   changes when a job in your startup group fails, or in any group if you haven't chosen one. Closing
   the window leaves Tellurion in the menu bar.

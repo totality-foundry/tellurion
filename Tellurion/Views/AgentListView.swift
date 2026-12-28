@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct AgentListView: View {
     @ObservedObject var store: AgentStore
     @ObservedObject var groups: JobGroupStore
+    @ObservedObject var docker: DockerStore
     /// When set, only this group's jobs are listed.
     var group: JobGroup?
     var searchText: String
@@ -54,7 +55,13 @@ struct AgentListView: View {
     }
 
     private var hasVisibleContent: Bool {
-        !filteredItems.isEmpty || !filteredInvalidItems.isEmpty || !missingMembers.isEmpty
+        !filteredItems.isEmpty || !filteredInvalidItems.isEmpty || !missingMembers.isEmpty || !dockerMembers.isEmpty
+    }
+
+    private var dockerMembers: [DockerMember] {
+        (group?.docker ?? [])
+            .filter { searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText) }
+            .sorted { $0.name < $1.name }
     }
 
     private var missingMembers: [JobRef] {
@@ -66,7 +73,7 @@ struct AgentListView: View {
         VStack(spacing: 0) {
             Group {
                 if let group {
-                    GroupHeaderView(group: group, store: store, errorMessage: $errorMessage) {
+                    GroupHeaderView(group: group, store: store, docker: docker, errorMessage: $errorMessage) {
                         showingGroupEditor = true
                     }
                 } else {
@@ -92,14 +99,17 @@ struct AgentListView: View {
         }
         .navigationTitle(group.map { Text(verbatim: $0.name) } ?? Text("Launch Agents"))
         .sheet(isPresented: $showingGroupEditor) {
-            GroupEditorSheet(group: group, store: store, groups: groups)
+            GroupEditorSheet(group: group, store: store, groups: groups, docker: docker)
         }
         .toolbar {
             if group == nil {
                 createToolbarItems
             }
             ToolbarItem {
-                Button { store.refresh() } label: {
+                Button {
+                    store.refresh()
+                    Task { await docker.refresh() }
+                } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
             }
@@ -182,6 +192,14 @@ struct AgentListView: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(groupedScopes, id: \.self) { scope in
                     agentGroupSection(scope: scope)
+                }
+                if !dockerMembers.isEmpty {
+                    Label("Docker", systemImage: "shippingbox")
+                        .font(.headline)
+                        .padding(.horizontal, 4)
+                    ForEach(dockerMembers) { member in
+                        DockerRowView(member: member, docker: docker, errorMessage: $errorMessage)
+                    }
                 }
                 if let group {
                     ForEach(missingMembers, id: \.self) { ref in
@@ -271,7 +289,7 @@ struct AgentListView: View {
 
     private var emptyTitle: LocalizedStringKey {
         guard searchText.isEmpty else { return "没有匹配结果" }
-        return group == nil ? "没有 Agent" : "No jobs in this group"
+        return group == nil ? "没有 Agent" : "Nothing in this group"
     }
 
     private var emptyDescription: LocalizedStringKey {

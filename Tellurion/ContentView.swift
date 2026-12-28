@@ -11,6 +11,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var store: AgentStore
     @ObservedObject private var groups = JobGroupStore.shared
+    @ObservedObject private var docker = DockerStore.shared
     @StateObject private var serviceStore = ServiceStore()
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection = JobGroupStore.shared.startupGroupID.map(SidebarSelection.group) ?? SidebarSelection?.some(.agents)
@@ -31,7 +32,8 @@ struct ContentView: View {
             SidebarView(
                 selection: $selection,
                 store: store,
-                groups: groups
+                groups: groups,
+                docker: docker
             )
         } detail: {
             detailView
@@ -123,6 +125,7 @@ struct ContentView: View {
             AgentListView(
                 store: store,
                 groups: groups,
+                docker: docker,
                 group: selectedGroup,
                 searchText: searchText,
                 newAgentScope: $newAgentScope,
